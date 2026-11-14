@@ -160,13 +160,21 @@ class RobotEKF(Node):
               prev_state=corrected_state
               prev_sigma=corrected_sigma
 
-        
-         pred_state=localization_utils.eval_mu(u,prev_state,dt)
+        #prediction step of the EKF
+         pred_mu=localization_utils.eval_mu(u,prev_state,dt)
 
          Gt=localization_utils.eval_Gt(u,prev_state,dt)
          Vt=localization_utils.eval_Vt(u,prev_state,dt)
          Mt=localization_utils.eval_Mt(u,alpha)
-         Ht=localization_utils.Ht(pred_state,self.coordinates)
+         pred_sigma=localization_utils.sigma_pred_func(prev_sigma, Gt, Vt, Mt)
+         Ht=localization_utils.eval_Ht(pred_mu,self.coordinates)
+        
+        #correction step of the EKF
+
+
+
+
+
 
          
 

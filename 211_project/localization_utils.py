@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import matplotlib as mpl
 import numpy as np
 import sympy
-import pandas as pd
+
 from sympy import symbols, Matrix, latex
 sympy.init_printing(use_latex='mathjax')
 from scipy.stats import norm
@@ -84,24 +84,56 @@ def Qt(measurement_noise):
     """Construct the measurement noise covariance matrix Q."""
     return np.diag([measurement_noise[0] ** 2, measurement_noise[1] ** 2])
 
-def Ht(pred_mu, landmark_coordinates):
+def eval_Ht(pred_mu, landmark_coordinates):
+    """Compute the measurement Jacobian matrix H."""
+    Ht={}
 
-    row=[]
-    columns=[]
+    x, y= float(pred_mu[0]), float(pred_mu[1])
+    for id,(x_obs, y_obs) in landmark_coordinates.items():
+        
+        dx = x_obs - x
+        dy = y_obs - y
+        q = dx**2 + dy**2
+        if q < 1e-9:          
+            continue
+        r = math.sqrt(q)
 
-    x, y, theta = pred_mu[0], pred_mu[1], pred_mu[2]
-    for id in landmark_coordinates:
-        columns.append(id)
-        x_obs, y_obs = landmark_coordinates[id]
-        ht=np.array([(x-x_obs)/math.sqrt((-x+x_obs)**2+(-y+y_obs)**2),(y-y_obs)/math.sqrt((-x+x_obs)**2+(-y+y_obs)**2),0],
-                    [-(y-y_obs)/math.sqrt((-x+x_obs)**2+(-y+y_obs)**2),-(x-x_obs)/math.sqrt((-x+x_obs)**2+(-y+y_obs)**2),-1])
-        row.append(ht)
-
-        Ht=pd.DataFrame(row,columns)
+        Ht[id] = np.array([
+            [-dx / r, -dy / r,  0.0],
+            [ dy / q, -dx / q, -1.0],
+        ])
 
     
     return Ht
 
+def sigma_pred_func(prev_sigma, Gt, Vt, Mt):
+    """Compute the predicted covariance matrix."""
+    return Gt @ prev_sigma @ Gt.T + Vt @ Mt @ Vt.T
+
+def z_pred_func(pred_mu, landmark_coordinates):
+    """Compute the predicted measurement vector."""
+    x, y, theta = float(pred_mu[0]), float(pred_mu[1]), float(pred_mu[2])
+
+    z = {}
+    for id, (x_obs, y_obs) in landmark_coordinates.items():
+        dx = x_obs - x
+        dy = y_obs - y
+        q = dx**2 + dy**2
+        if q < 1e-9:          
+            continue
+
+        r = math.sqrt(q)
+        phi = wrap_angle(math.atan2(dy, dx) - theta)
+
+        z[id] = np.array([[r], [phi]])
+    return z
+
+def St__func(Ht, pred_sigma, Qt):
+    """Compute the innovation covariance matrix."""
+    return Ht @ pred_sigma @ Ht.T + Qt
+def Kt_func(pred_sigma, Ht, St):
+    """Compute the Kalman gain."""
+    return pred_sigma @ Ht.T @ np.linalg.inv(St)
 #def compute_measurement_jacobian():
     # x, y, theta = symbols('x y theta')
     # mx, my = symbols("m_x m_y")
