@@ -73,7 +73,7 @@ def eval_mu(u,prev_mu,dt): # evaluate the new predicted mean value, does the sam
          theta=prev_mu[2,0]
          v,w_act= u[0,0], u[1,0]
          
-         w= max(w_act,1e-9) 
+         w= max(abs(w_act),1e-9) 
               
          eval_mu= prev_mu + np.array([[(-v/w)*math.sin(theta)+(v/w)*math.sin(theta+w*dt)],
                                     [(v/w)*math.cos(theta)+(-v/w)*math.cos(theta+w*dt)],
@@ -122,18 +122,22 @@ def z_pred_func(pred_mu, landmark_coordinates):
         if q < 1e-9:          
             continue
 
-        r = math.sqrt(q)
-        phi = wrap_angle(math.atan2(dy, dx) - theta)
+        r = math.sqrt(q) #range 
+        phi = wrap_angle(math.atan2(dy, dx) - theta) #bearing
 
         z[id] = np.array([[r], [phi]])
     return z
 
-def St__func(Ht, pred_sigma, Qt):
-    """Compute the innovation covariance matrix."""
-    return Ht @ pred_sigma @ Ht.T + Qt
-def Kt_func(pred_sigma, Ht, St):
-    """Compute the Kalman gain."""
-    return pred_sigma @ Ht.T @ np.linalg.inv(St)
+def St_func(H, pred_sigma, Qt):
+    St={}
+    for id, Hp in H.items():
+        St[id] = Hp @ pred_sigma @ Hp.T + Qt
+    return St
+def Kt_func(pred_sigma, H, St):
+    Kt={}
+    for id, Hp in H.items():
+        Kt[id] = pred_sigma @ Hp.T @ np.linalg.inv(St[id])
+    return Kt
 #def compute_measurement_jacobian():
     # x, y, theta = symbols('x y theta')
     # mx, my = symbols("m_x m_y")

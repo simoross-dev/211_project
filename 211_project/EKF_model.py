@@ -4,12 +4,15 @@ import math
 import rclpy
 from rclpy.node import Node
 from tf_transformations import euler_from_quaternion
+import turtlebebot3_perception 
+from landmark_msgs.msg import LandmarkArray
 
 import localization_utils
 
 
 
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
 
 
 class RobotEKF(Node):
@@ -19,34 +22,28 @@ class RobotEKF(Node):
         super().__init__('EKF_prediction')
 
         self.coordinates_x=self.declare_parameter('x',[1.207,2.975,4.074,3.744,0.922,2.563,3.951,2.209,4.556,4.314]).value
-        self.coordinates_y=self.declare_parameter('y',0.769,1.358,0.579,0.309,-0.746,0.421,-0.515,0.710,1.251,-0.452).value
+        self.coordinates_y=self.declare_parameter('y',[0.769,1.358,0.579,0.309,-0.746,0.421,-0.515,0.710,1.251,-0.452]).value
         
         self.id=self.declare_parameter('id', [1,2,3,4,5,6,7,8,9,10,11,12,13,14]).value
         
         
 
-        self.alpha_1=self.declare_parameter('alpha_1',0.1).value
-        self.alpha_2=self.declare_parameter('alpha_2',0.1).value
-        self.alpha_3=self.declare_parameter('alpha_3',0.1).value
-        self.alpha_4=self.declare_parameter('alpha_4',0.1).value
-
+        self.alpha=self.declare_parameter('alpha',[0.1, 0.1, 0.1, 0.1]).value
+        self.measurement_noise=self.declare_parameter('measurement_noise',[0.1,0.1]).value
 
         self.period=self.declare_parameter('period',0.05).value
         self.odom_sub=self.create_subscription(Odometry,'odom',self.odom_callback,10)
-
+        self.laser_sub=self.create_subscription(LandmarkArray,'landmarks',self.landmarks_callback,10)
         self.timer=self.create_timer(self.period,self.prediction_callback,)
 
-        self.coordinates={} #dictionary with keys the id of the landmarks and the content should be (i hope) the vector [x,y,z] of the landmark
-        # zip is usable only because the list have the same lenght otherwise it would stop to the shorter one, but we always have string of equal length
-        for i,x,y,z in enumerate(zip(self.id,self.coordinates_x,self.coordinates_y,self.coordinates_z)):
-
-
-            self.coordinates[i]=[float(x),float(y),float(z)]
+        self.landmark_coordinates = {}
+        for id, x, y in zip(self.id, self.coordinates_x, self.coordinates_y, strict=True):
+            self.landmark_coordinates[int(id)] = (float(x), float(y))
           
           
 
         #initializes the filter variables using matrices
-        self.mu=np.zeros(dim_x) #mean state value estimation
+        self.mu=np.zeros((dim_x,1)) #mean state value estimation
         self.sigma = np.eye(dim_x) #covariance of the estimation
         self.Mt=np.eye(dim_u) #noise of the command process
         
@@ -72,9 +69,29 @@ class RobotEKF(Node):
                   msg.pose.pose.orientation.y,
                   msg.pose.pose.orientation.z,
                   msg.pose.pose.orientation.w ] # take the actual orientation of the robot in the map 
-
+            _,_,self.yaw=euler_from_quaternion(self.quat)
             [self.v,self.w]=[msg.twist.twist.linear.x,
                              msg.twist.twist.angular.z]
+     def landmarks_callback(self,msg):
+            self.landmark_meas={}
+            self.xythe_meas={}
+            self.landmarks=msg
+            for id in self.landmarks.id:
+                 if id not in self.landmark_coordinates:
+                     continue
+                 else:
+                      phi=localization_utils.wrap_angle(self.landmarks.bearing)
+                      self.landmark_meas[id]=np.array([[self.landmarks.range],[phi]])
+            for id,z in self.landmark_meas.items():
+                 for id,(x_obs, y_obs) in self.landmark_coordinates.items():
+                
+                  self.xythe_meas[id]=np.array([[x_obs+z[0,0]*math.cos(z[1,0])],[y_obs+z[0,0]*math.sin(z[1,0])],[self.yaw-z[1,0]]])
+            
+            
+
+     
+
+     
 
     
 
@@ -145,20 +162,19 @@ class RobotEKF(Node):
 
 
      def prediction_callback(self):
-
+         dim_x=[3,1]
          u=[self.v,self.w]
-         _,_,yaw=euler_from_quaternion(self.quat)
-         x=[self.x_act,self.y_act,yaw]
+         
+         x=[self.x_act,self.y_act,self.yaw]
          dt= self.period
-         alpha=[ self.alpha_1,self.alpha_2,self.alpha_3,self.alpha_4]# defined in the init
-         dim_x=3
+         alpha=self.alpha
 
          if self.mu==np.zeros(dim_x):
               prev_state=np.array([x[0],x[1],x[2]])
               prev_sigma=np.eye(dim_x)
          else:
-              prev_state=corrected_state
-              prev_sigma=corrected_sigma
+              prev_state=self.corrected_state
+              prev_sigma=self.corrected_sigma
 
         #prediction step of the EKF
          pred_mu=localization_utils.eval_mu(u,prev_state,dt)
@@ -167,9 +183,44 @@ class RobotEKF(Node):
          Vt=localization_utils.eval_Vt(u,prev_state,dt)
          Mt=localization_utils.eval_Mt(u,alpha)
          pred_sigma=localization_utils.sigma_pred_func(prev_sigma, Gt, Vt, Mt)
-         Ht=localization_utils.eval_Ht(pred_mu,self.coordinates)
+         Ht=localization_utils.eval_Ht(pred_mu,self.landmark_meas)
         
         #correction step of the EKF
+
+         Qt=localization_utils.Qt(self.measurement_noise) 
+         St=localization_utils.St_func(Ht,pred_sigma,Qt)
+         Kt=localization_utils.Kt_func(pred_sigma,Ht,St)
+
+         z_pred=localization_utils.z_pred_func(pred_mu,self.landmark_meas)
+         xythe_pred={}
+         for id,z in z_pred.items():
+             for id_2,(x_obs, y_obs) in self.landmark_coordinates.items():
+                 if id==id_2:
+                    
+                  xythe_pred[id]=np.array([[x_obs+z[0,0]*math.cos(z[1,0])],[y_obs+z[0,0]*math.sin(z[1,0])],[self.yaw-z[1,0]]])
+
+         error={}
+         for id,z in self.xythe_meas.items():
+             error[id]=z-xythe_pred[id]
+
+         correction={}
+         for id,z in Kt.items():
+             correction[id]=Kt[id]@error[id]
+         corrected_state={}
+         for id,k in correction.items():
+             corrected_state[id]=pred_mu+k
+
+            
+         
+         
+         
+         
+        
+
+
+
+
+
 
 
 

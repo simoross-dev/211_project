@@ -1,8 +1,7 @@
 EKF_PREDICTION:
   period: 0.05 # time in seconds in order to have the 20 Hz requested by the problem
-  number of landmarks: 9 #number of landmarks in the problem 
-  alpha_1: 
-  alpha_2: 
-  alpha_3: 
-  alpha_4: 
+  alpha: [0.1, 0.1, 0.1, 0.1] # alpha parameters for the motion model noise
   
+
+EKF_CORRECTION:
+  measurement_noise: [0.1, 0.1] # standard deviation of the
