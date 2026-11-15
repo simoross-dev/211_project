@@ -4,11 +4,10 @@ import math
 import rclpy
 from rclpy.node import Node
 from tf_transformations import euler_from_quaternion, quaternion_from_euler
-import turtlebebot3_perception 
 from landmark_msgs.msg import LandmarkArray
 
 
-import localization_utils
+from . import localization_utils
 
 
 
@@ -25,7 +24,7 @@ class RobotEKF(Node):
         self.coordinates_x=self.declare_parameter('x',[1.207,2.975,4.074,3.744,0.922,2.563,3.951,2.209,4.556,4.314]).value
         self.coordinates_y=self.declare_parameter('y',[0.769,1.358,0.579,0.309,-0.746,0.421,-0.515,0.710,1.251,-0.452]).value
         
-        self.id=self.declare_parameter('id', [1,2,3,4,5,6,7,8,9,10,11,12,13,14]).value
+        self.id=self.declare_parameter('id', [0,1,2,4,5,6,7,9,10,14]).value
         
         
 
@@ -146,7 +145,22 @@ class RobotEKF(Node):
          Vt=localization_utils.eval_Vt(u,self.mu,dt)
          Mt=localization_utils.eval_Mt(u,self.alpha)
          pred_sigma=localization_utils.sigma_pred_func(self.sigma, Gt, Vt, Mt)
-      
+
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = RobotEKF()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+if __name__ == '__main__':
+    main()
         
         
          

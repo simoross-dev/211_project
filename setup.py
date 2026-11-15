@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+             'ekf_node = 211_project.EKF_model:main'
         ],
     },
 )
