@@ -54,7 +54,7 @@ class RobotEKF(Node):
 
         #initializes the filter variables using matrices
         self.mu=np.zeros((dim_x,1)) #mean state value estimation
-        self.sigma = np.eye(dim_x) #covariance of the estimation
+        self.sigma = np.diag([1e-3, 1e-3, 1e-3]) #covariance of the estimation
         self.Mt=np.eye(dim_u) #noise of the command process
         self.initialized=False
         self.have_odom=False

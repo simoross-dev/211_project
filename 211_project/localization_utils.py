@@ -82,7 +82,7 @@ def eval_mu(u,prev_mu,dt): # evaluate the new predicted mean value, does the sam
          theta=prev_mu[2,0]
          v,w= u[0,0], u[1,0]
          
-         if abs(w) < 1e-9:  # Handle the case when w is very small to avoid division by zero
+         if abs(w) < 1e-6:  # Handle the case when w is very small to avoid division by zero
               delta = np.array([[v * math.cos(theta) * dt],
                           [v * math.sin(theta) * dt],
                           [0.0]])
