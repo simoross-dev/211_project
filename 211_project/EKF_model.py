@@ -3,9 +3,10 @@ from numpy.linalg import inv
 import math 
 import rclpy
 from rclpy.node import Node
-from tf_transformations import euler_from_quaternion
+from tf_transformations import euler_from_quaternion, quaternion_from_euler
 import turtlebebot3_perception 
 from landmark_msgs.msg import LandmarkArray
+
 
 import localization_utils
 
@@ -17,7 +18,7 @@ from sensor_msgs.msg import LaserScan
 
 class RobotEKF(Node):
 
-     def __init__(self,dim_x=3,dim_u=2,eval_mu=None,eval_Gt=None,eval_Vt=None):
+    def __init__(self,dim_x=3,dim_u=2,eval_mu=None,eval_Gt=None,eval_Vt=None):
 
         super().__init__('EKF_prediction')
 
@@ -34,7 +35,8 @@ class RobotEKF(Node):
         self.period=self.declare_parameter('period',0.05).value
         self.odom_sub=self.create_subscription(Odometry,'odom',self.odom_callback,10)
         self.laser_sub=self.create_subscription(LandmarkArray,'landmarks',self.landmarks_callback,10)
-        self.timer=self.create_timer(self.period,self.prediction_callback,)
+        self.timer=self.create_timer(self.period,self.prediction_callback)
+        self.ekf_pub = self.create_publisher(Odometry, '/ekf', 10)
 
         self.landmark_coordinates = {}
         for id, x, y in zip(self.id, self.coordinates_x, self.coordinates_y, strict=True):
@@ -61,7 +63,7 @@ class RobotEKF(Node):
 
 
 
-     def odom_callback(self,msg):
+    def odom_callback(self,msg):
 
             [self.x_act,self.y_act,self.z_act]=[msg.pose.pose.position.x,
                                  msg.pose.pose.position.y,
@@ -75,21 +77,57 @@ class RobotEKF(Node):
             [self.v,self.w]=[msg.twist.twist.linear.x,
                              msg.twist.twist.angular.z]
             self.have_odom=True
-     def landmarks_callback(self,msg):
-            
+    def landmarks_callback(self,msg):
+            if not self.initialized:
+                return
+            mu,sigma=self.mu,self.sigma
+            Qt=localization_utils.Qt(self.measurement_noise)
     
             for lm in self.msg.landmarks:
-                 if lm.id not in self.landmark_coordinates:
+                if lm.id not in self.landmark_coordinates:
                      continue
-                 else:
-                      phi=localization_utils.wrap_angle(lm.bearing)
-                      self.landmark_meas[lm.id]=np.array([[lm.range],[phi]])
+                 
+                phi=localization_utils.wrap_angle(lm.bearing)
+                r=float(lm.range)
+                z=np.array([[r],[phi]])
+                coordinates={lm.id:self.landmark_coordinates[lm.id]} #coordinates of the seen lanmarks
+                Ht=localization_utils.eval_Ht(mu,coordinates)
+                if lm.id not in Ht: # continue because we could have a landmark with a range too small to be considered, maybe a bigger value needs to be considered? look in the function  
+                    self.get_logger().warn(f"Landmark {lm.id} too close to the estimated pose, skipping the update")
+                    continue 
+                z_hat=localization_utils.z_pred_func(mu,coordinates)
+                St=localization_utils.St_func(Ht,sigma,Qt)
+                Kt=localization_utils.Kt_func(sigma,Ht,St)
+                 
+                innov=z-z_hat[lm.id] #innovtion for the id landmark  
+                innov[1,0]=localization_utils.wrap_angle(innov[1,0])
+                mu=mu+Kt[lm.id] @ innov
+                mu[2,0]=localization_utils.wrap_angle(mu[2,0]) #correction of the angle 
+                sigma=(self._I-Kt[lm.id] @ Ht[lm.id]) @ sigma
+                 
+            self.mu, self.sigma = mu, sigma
 
-         
-    
+            self.publish_estimated_pose() # function needed beacause we need to publish and also we are working with np array, so we need to move to the odometry structure
+     
+    def publish_estimated_pose(self):
+        output_msg = Odometry()
+        output_msg.header.stamp = self.get_clock().now().to_msg()
+        output_msg.header.frame_id = 'odom'
 
+        output_msg.pose.pose.position.x = float(self.mu[0, 0])
+        output_msg.pose.pose.position.y = float(self.mu[1, 0])
 
-     def prediction_callback(self):
+        qx, qy, qz, qw = quaternion_from_euler(0.0, 0.0, float(self.mu[2, 0]))
+        output_msg.pose.pose.orientation.x = qx
+        output_msg.pose.pose.orientation.y = qy
+        output_msg.pose.pose.orientation.z = qz
+        output_msg.pose.pose.orientation.w = qw
+
+        # ask if we need to publish the covariance matrix also because it' s 6x6 matrix and ours is a 3x3 
+
+        self.ekf_pub.publish(output_msg)
+
+    def prediction_callback(self):
          if not self.have_odom:
              return
          if not self.initialized:
@@ -110,27 +148,8 @@ class RobotEKF(Node):
          pred_sigma=localization_utils.sigma_pred_func(self.sigma, Gt, Vt, Mt)
       
         
-        #correction step of the EKF, sequential update for each landmark measurement
-         meas, self.landmark_meas = self.landmark_meas, {} # needed in case there'n no message between two tic in order to avoid a correction of the state with respect to a old landmark
-         Qt=localization_utils.Qt(self.measurement_noise) 
-         for id,z in meas.items():
-            coordinates={id:self.landmark_coordinates[id]} #coordinates of the seen lanmarks
-            Ht=localization_utils.eval_Ht(mu,coordinates)
-            if id not in Ht: # continue because we could have a landmark with a range too small to be considered, maybe a bigger value needs to be considered? look in the function  
-                self.get_logger().warn(f"Landmark {id} too close to the estimated pose, skipping the update")
-                continue 
-            z_hat=localization_utils.z_pred_func(mu,coordinates)
-            St=localization_utils.St_func(Ht,pred_sigma,Qt)
-            Kt=localization_utils.Kt_func(pred_sigma,Ht,St)
-
-            innov=z-z_hat[id] #innovtion for the id landmark  
-            innov[1,0]=localization_utils.wrap_angle(innov[1,0])
-            mu=mu+Kt[id] @ innov
-            mu[2,0]=localization_utils.wrap_angle(mu[2,0]) #correction of the angle 
-            sigma=(self._I-Kt[id] @ Ht[id]) @ pred_sigma
-
-         self.mu, self.sigma = mu, sigma
-                  
+        
+         
 
          
          
