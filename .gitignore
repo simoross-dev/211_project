@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+*.db3
+ekf_run/

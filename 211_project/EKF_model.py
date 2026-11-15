@@ -1,3 +1,5 @@
+from sys import path
+
 import numpy as np
 from numpy.linalg import inv
 import math 
@@ -5,7 +7,9 @@ import rclpy
 from rclpy.node import Node
 from tf_transformations import euler_from_quaternion, quaternion_from_euler
 from landmark_msgs.msg import LandmarkArray
-
+import os
+import yaml
+from ament_index_python.packages import get_package_share_directory
 
 from . import localization_utils
 
@@ -21,12 +25,21 @@ class RobotEKF(Node):
 
         super().__init__('EKF_prediction')
 
-        self.coordinates_x=self.declare_parameter('x',[1.207,2.975,4.074,3.744,0.922,2.563,3.951,2.209,4.556,4.314]).value
-        self.coordinates_y=self.declare_parameter('y',[0.769,1.358,0.579,0.309,-0.746,0.421,-0.515,0.710,1.251,-0.452]).value
-        
-        self.id=self.declare_parameter('id', [0,1,2,4,5,6,7,9,10,14]).value
         
         
+        default_file = os.path.join(
+            get_package_share_directory('turtlebot3_perception'), 'config', 'landmarks.yaml')
+        path = self.declare_parameter('landmarks_file', default_file).value
+
+        with open(path) as f:
+            lm = yaml.safe_load(f)['landmarks']
+
+        self.landmark_coordinates = {
+            int(i): (float(x), float(y), float(z))
+            for i, x, y, z in zip(lm['id'], lm['x'], lm['y'], lm['z'], strict=True)
+        }
+        self.get_logger().info(
+                f"Caricati {len(self.landmark_coordinates)} landmark da {path}: {sorted(self.landmark_coordinates)}")
 
         self.alpha=self.declare_parameter('alpha',[0.1, 0.1, 0.1, 0.1]).value
         self.measurement_noise=self.declare_parameter('measurement_noise',[0.1,0.1]).value
@@ -37,11 +50,7 @@ class RobotEKF(Node):
         self.timer=self.create_timer(self.period,self.prediction_callback)
         self.ekf_pub = self.create_publisher(Odometry, '/ekf', 10)
 
-        self.landmark_coordinates = {}
-        for id, x, y in zip(self.id, self.coordinates_x, self.coordinates_y, strict=True):
-            self.landmark_coordinates[int(id)] = (float(x), float(y))
-          
-          
+         
 
         #initializes the filter variables using matrices
         self.mu=np.zeros((dim_x,1)) #mean state value estimation
@@ -82,7 +91,7 @@ class RobotEKF(Node):
             mu,sigma=self.mu,self.sigma
             Qt=localization_utils.Qt(self.measurement_noise)
     
-            for lm in self.msg.landmarks:
+            for lm in msg.landmarks:
                 if lm.id not in self.landmark_coordinates:
                      continue
                  
@@ -139,12 +148,12 @@ class RobotEKF(Node):
          
          
         #prediction step of the EKF
-         mu=localization_utils.eval_mu(u,self.mu,dt)
+         self.mu=localization_utils.eval_mu(u,self.mu,dt)
 
          Gt=localization_utils.eval_Gt(u,self.mu,dt)
          Vt=localization_utils.eval_Vt(u,self.mu,dt)
          Mt=localization_utils.eval_Mt(u,self.alpha)
-         pred_sigma=localization_utils.sigma_pred_func(self.sigma, Gt, Vt, Mt)
+         self.sigma=localization_utils.sigma_pred_func(self.sigma, Gt, Vt, Mt)
 
 
 

@@ -102,7 +102,7 @@ def eval_Ht(pred_mu, landmark_coordinates):
     Ht={}
 
     x, y= float(pred_mu[0]), float(pred_mu[1])
-    for id,(x_obs, y_obs) in landmark_coordinates.items():
+    for id,(x_obs, y_obs,*_) in landmark_coordinates.items():
         
         dx = x_obs - x
         dy = y_obs - y
@@ -128,7 +128,7 @@ def z_pred_func(pred_mu, landmark_coordinates):
     x, y, theta = float(pred_mu[0]), float(pred_mu[1]), float(pred_mu[2])
 
     z = {}
-    for id, (x_obs, y_obs) in landmark_coordinates.items():
+    for id, (x_obs, y_obs,*_) in landmark_coordinates.items():
         dx = x_obs - x
         dy = y_obs - y
         q = dx**2 + dy**2
