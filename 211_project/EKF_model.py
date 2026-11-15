@@ -46,8 +46,10 @@ class RobotEKF(Node):
         self.mu=np.zeros((dim_x,1)) #mean state value estimation
         self.sigma = np.eye(dim_x) #covariance of the estimation
         self.Mt=np.eye(dim_u) #noise of the command process
-        
-        
+        self.initialized=False
+        self.have_odom=False
+        self.v = self.w = 0.0
+        self.landmark_meas = {}
 
         self._I = np.eye(dim_x)  # identity matrix used for computations
         self.distances={}
@@ -72,145 +74,65 @@ class RobotEKF(Node):
             _,_,self.yaw=euler_from_quaternion(self.quat)
             [self.v,self.w]=[msg.twist.twist.linear.x,
                              msg.twist.twist.angular.z]
+            self.have_odom=True
      def landmarks_callback(self,msg):
-            self.landmark_meas={}
-            self.xythe_meas={}
-            self.landmarks=msg
-            for id in self.landmarks.id:
-                 if id not in self.landmark_coordinates:
+            
+    
+            for lm in self.msg.landmarks:
+                 if lm.id not in self.landmark_coordinates:
                      continue
                  else:
-                      phi=localization_utils.wrap_angle(self.landmarks.bearing)
-                      self.landmark_meas[id]=np.array([[self.landmarks.range],[phi]])
-            for id,z in self.landmark_meas.items():
-                 for id,(x_obs, y_obs) in self.landmark_coordinates.items():
-                
-                  self.xythe_meas[id]=np.array([[x_obs+z[0,0]*math.cos(z[1,0])],[y_obs+z[0,0]*math.sin(z[1,0])],[self.yaw-z[1,0]]])
-            
-            
+                      phi=localization_utils.wrap_angle(lm.bearing)
+                      self.landmark_meas[lm.id]=np.array([[lm.range],[phi]])
 
-     
-
-     
-
+         
     
-
-         
-
-            
-     """ def eval_Gt(self,u,prev_state,dt): #jacobian with respect to the state (x,y,theta_z or yaw)
-
-         theta=prev_state[2,0] #state stands for (x,y,theta) from the odometry message
-
-         v,w= u[0,0], u[1,0] #velocity command from the odometry message 
-
-         Gt= np.array([[1, 0, (v/w)*(-math.cos(theta)+math.cos(theta+w*dt))],
-                       [0,1,(v/w)*(-math.sin(theta)+math.sin(theta+w*dt))],
-                       [0,0,1]])
-
-         return Gt
-
-
-     def eval_Vt(self,u,prev_state,dt): #jacobian with respect to the command
-
-         theta=prev_state[2,0]
-         
-         v,w= u[0,0], u[1,0]
-
-         Vt=np.array([[(-math.sin(theta)+math.sin(theta+w*dt))/w, (v/(w**2))*(math.sin(theta)-math.sin(theta+w*dt))+(v/w)*(math.cos(theta+w*dt)*dt)],
-                      [(1/w)*(math.cos(theta)-math.cos(w*dt)), (-v/(w**2))*(math.cos(theta)-math.cos(theta+w*dt))+(v/w)*(math.sin(theta+w*dt)*dt)],
-                      [0,dt]])
-
-         return Vt
-
-     def eval_Mt(self,u,alpha_1,alpha_2,alpha_3,alpha_4):
-
-         v,w= u[0,0], u[1,0]
-
-         Mt=np.array([[alpha_1*(v**2)+alpha_2*(w**2),0],
-                      [0,alpha_3*(v**2)+alpha_4*(w**2)]]) #define the alpha 
-         return Mt
-
-     def eval_mu(self,u,prev_mu,dt): # evaluate the new predicted mean value
-
-         theta=prev_mu[2,0]
-         v,w_act= u[0,0], u[1,0]
-         
-         w= max(w_act,1e-9) 
-              
-         eval_mu= prev_mu + np.array([[(-v/w)*math.sin(theta)+(v/w)*math.sin(theta+w*dt)],
-                                    [(v/w)*math.cos(theta)+(-v/w)*math.cos(theta+w*dt)],
-                                    [w*dt]])
-         return eval_mu """
-         
-    #  def distance(self,coordinates,mu):
-
-    #       x,y,theta= mu[0],mu[1],mu[2]
-
-    #       for id in coordinates:
-
-    #           x_obs,y_obs,_= coordinates[id]
-
-    #           lin_distance=math.hypot(x_obs-x,y_obs-y)
-
-    #           angular_pos= math.atan2(y_obs-y,x_obs-x)-theta
-
-    #           self.distances[id]=np.array([lin_distance],[angular_pos])
-
-    #       return self.distances
-
 
 
      def prediction_callback(self):
-         dim_x=[3,1]
-         u=[self.v,self.w]
+         if not self.have_odom:
+             return
+         if not self.initialized:
+              self.mu = np.array([[self.x_act], [self.y_act], [self.yaw]])
+              self.sigma = np.eye(3)
+              self.initialized = True
          
-         x=[self.x_act,self.y_act,self.yaw]
-         dt= self.period
-         alpha=self.alpha
-
-         if self.mu==np.zeros(dim_x):
-              prev_state=np.array([x[0],x[1],x[2]])
-              prev_sigma=np.eye(dim_x)
-         else:
-              prev_state=self.corrected_state
-              prev_sigma=self.corrected_sigma
-
+         u=np.array([[self.v],[self.w]])
+         dt = self.period
+         
+         
         #prediction step of the EKF
-         pred_mu=localization_utils.eval_mu(u,prev_state,dt)
+         mu=localization_utils.eval_mu(u,self.mu,dt)
 
-         Gt=localization_utils.eval_Gt(u,prev_state,dt)
-         Vt=localization_utils.eval_Vt(u,prev_state,dt)
-         Mt=localization_utils.eval_Mt(u,alpha)
-         pred_sigma=localization_utils.sigma_pred_func(prev_sigma, Gt, Vt, Mt)
-         Ht=localization_utils.eval_Ht(pred_mu,self.landmark_meas)
+         Gt=localization_utils.eval_Gt(u,self.mu,dt)
+         Vt=localization_utils.eval_Vt(u,self.mu,dt)
+         Mt=localization_utils.eval_Mt(u,self.alpha)
+         pred_sigma=localization_utils.sigma_pred_func(self.sigma, Gt, Vt, Mt)
+      
         
-        #correction step of the EKF
-
+        #correction step of the EKF, sequential update for each landmark measurement
+         meas, self.landmark_meas = self.landmark_meas, {} # needed in case there'n no message between two tic in order to avoid a correction of the state with respect to a old landmark
          Qt=localization_utils.Qt(self.measurement_noise) 
-         St=localization_utils.St_func(Ht,pred_sigma,Qt)
-         Kt=localization_utils.Kt_func(pred_sigma,Ht,St)
+         for id,z in meas.items():
+            coordinates={id:self.landmark_coordinates[id]} #coordinates of the seen lanmarks
+            Ht=localization_utils.eval_Ht(mu,coordinates)
+            if id not in Ht: # continue because we could have a landmark with a range too small to be considered, maybe a bigger value needs to be considered? look in the function  
+                self.get_logger().warn(f"Landmark {id} too close to the estimated pose, skipping the update")
+                continue 
+            z_hat=localization_utils.z_pred_func(mu,coordinates)
+            St=localization_utils.St_func(Ht,pred_sigma,Qt)
+            Kt=localization_utils.Kt_func(pred_sigma,Ht,St)
 
-         z_pred=localization_utils.z_pred_func(pred_mu,self.landmark_meas)
-         xythe_pred={}
-         for id,z in z_pred.items():
-             for id_2,(x_obs, y_obs) in self.landmark_coordinates.items():
-                 if id==id_2:
-                    
-                  xythe_pred[id]=np.array([[x_obs+z[0,0]*math.cos(z[1,0])],[y_obs+z[0,0]*math.sin(z[1,0])],[self.yaw-z[1,0]]])
+            innov=z-z_hat[id] #innovtion for the id landmark  
+            innov[1,0]=localization_utils.wrap_angle(innov[1,0])
+            mu=mu+Kt[id] @ innov
+            mu[2,0]=localization_utils.wrap_angle(mu[2,0]) #correction of the angle 
+            sigma=(self._I-Kt[id] @ Ht[id]) @ pred_sigma
 
-         error={}
-         for id,z in self.xythe_meas.items():
-             error[id]=z-xythe_pred[id]
+         self.mu, self.sigma = mu, sigma
+                  
 
-         correction={}
-         for id,z in Kt.items():
-             correction[id]=Kt[id]@error[id]
-         corrected_state={}
-         for id,k in correction.items():
-             corrected_state[id]=pred_mu+k
-
-            
+         
          
          
          

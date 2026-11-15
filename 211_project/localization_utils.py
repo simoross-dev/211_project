@@ -42,8 +42,12 @@ def eval_Gt(u,prev_state,dt): #jacobian with respect to the state (x,y,theta_z o
          theta=prev_state[2,0] #state stands for (x,y,theta) from the odometry message
 
          v,w= u[0,0], u[1,0] #velocity command from the odometry message 
-
-         Gt= np.array([[1, 0, (v/w)*(-math.cos(theta)+math.cos(theta+w*dt))],
+         if abs(w) < 1e-9:  # Handle the case when w is very small to avoid division by zero
+            Gt=np.array([[1, 0, -v * math.sin(theta) * dt],
+                            [0, 1,  v * math.cos(theta) * dt],
+                            [0, 0, 1]])
+         else:
+            Gt=np.array([[1, 0, (v/w)*(-math.cos(theta)+math.cos(theta+w*dt))],
                        [0,1,(v/w)*(-math.sin(theta)+math.sin(theta+w*dt))],
                        [0,0,1]])
          return Gt
@@ -53,8 +57,13 @@ def eval_Vt(u,prev_state,dt): #jacobian with respect to the command
          theta=prev_state[2,0]
          
          v,w= u[0,0], u[1,0]
-
-         Vt=np.array([[(-math.sin(theta)+math.sin(theta+w*dt))/w, (v/(w**2))*(math.sin(theta)-math.sin(theta+w*dt))+(v/w)*(math.cos(theta+w*dt)*dt)],
+         if abs(w) < 1e-9:  # Handle the case when w is very small to avoid division by zero
+            Vt=np.array([[math.cos(theta) * dt, -v * math.sin(theta) * dt**2 / 2],
+                         [math.sin(theta) * dt,  v * math.cos(theta) * dt**2 / 2],
+                         [0, dt]])
+         
+         else:
+            Vt=np.array([[(-math.sin(theta)+math.sin(theta+w*dt))/w, (v/(w**2))*(math.sin(theta)-math.sin(theta+w*dt))+(v/w)*(math.cos(theta+w*dt)*dt)],
                       [(1/w)*(math.cos(theta)-math.cos(w*dt)), (-v/(w**2))*(math.cos(theta)-math.cos(theta+w*dt))+(v/w)*(math.sin(theta+w*dt)*dt)],
                       [0,dt]])
 
@@ -71,15 +80,19 @@ def eval_Mt(u,alpha):
 def eval_mu(u,prev_mu,dt): # evaluate the new predicted mean value, does the same thing as the velocity model 
 
          theta=prev_mu[2,0]
-         v,w_act= u[0,0], u[1,0]
+         v,w= u[0,0], u[1,0]
          
-         w= max(abs(w_act),1e-9) 
-              
-         eval_mu= prev_mu + np.array([[(-v/w)*math.sin(theta)+(v/w)*math.sin(theta+w*dt)],
-                                    [(v/w)*math.cos(theta)+(-v/w)*math.cos(theta+w*dt)],
-                                    [w*dt]])
+         if abs(w) < 1e-9:  # Handle the case when w is very small to avoid division by zero
+              delta = np.array([[v * math.cos(theta) * dt],
+                          [v * math.sin(theta) * dt],
+                          [0.0]])
+         else:
+              delta = np.array([[(-v/w)*math.sin(theta)+(v/w)*math.sin(theta+w*dt)],
+                          [(v/w)*math.cos(theta)+(-v/w)*math.cos(theta+w*dt)],
+                          [w*dt]])
+         eval_mu= prev_mu + delta
          return eval_mu
-
+           
 def Qt(measurement_noise):
     """Construct the measurement noise covariance matrix Q."""
     return np.diag([measurement_noise[0] ** 2, measurement_noise[1] ** 2])
