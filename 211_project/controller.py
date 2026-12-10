@@ -2,12 +2,13 @@ import numpy as np
 import math
 import rclpy
 from rclpy.node import Node
-from lab07_pkg.dwa_modified import DWA
+from .dwa_modified import DWA
 from geometry_msgs.msg import Twist, PoseStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
-
+from landmark_msgs.msg import LandmarkArray
+from tf_transformations import euler_from_quaternion
 
 class Controller(Node):
     def __init__(self):
@@ -17,7 +18,7 @@ class Controller(Node):
         self.dt = 1.0 / self.freq
         self.max_num_steps = 600
         self.feedback_rate = 50
-        self.num_ranges = 24
+        self.num_ranges = 28
         self.max_lidar_range = 3.5
 
 
@@ -44,7 +45,7 @@ class Controller(Node):
             v_samples = 10,  
             w_samples = 20, 
             goal_dist_tol = 0.3, 
-            collision_tol = 0.25, 
+            collision_tol = 0.05, 
             weight_angle = alpha, 
             weight_vel = beta, 
             weight_obs = gamma, 
@@ -60,7 +61,8 @@ class Controller(Node):
     # Subscribers, Publishers, and 15 Hz Timer
         self.odom_sub = self.create_subscription(Odometry, 'odom', self.odom_callback, 10)
         self.scan_sub = self.create_subscription(LaserScan, 'scan', self.scan_callback, 10)
-        self.goal_sub = self.create_subscription(PoseStamped, 'goal_pose', self.goal_callback, 10)
+        #self.goal_sub = self.create_subscription(PoseStamped, 'goal_pose', self.goal_callback, 10)
+        self.landmark_sub = self.create_subscription(LandmarkArray,'camera/landmarks',self.landmark_callback,10)
 
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.feedback_pub = self.create_publisher(String, 'dwa_feedback', 10)
@@ -69,11 +71,13 @@ class Controller(Node):
         self.get_logger().info(f'Controller weights: (alpha={alpha}, beta={beta}, gamma={gamma})')
 
     def odom_callback(self, msg):
-        x = msg.pose.pose.position.x
-        y = msg.pose.pose.position.y
-        q = msg.pose.pose.orientation
-        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        self.robot_pose = np.array([x, y, yaw])
+        # variation here in order to have the robot pose available for the goal callback function
+        self.x = msg.pose.pose.position.x
+        self.y = msg.pose.pose.position.y
+        self.q = msg.pose.pose.orientation
+       #yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        _,_,self.yaw=euler_from_quaternion([self.q.x, self.q.y, self.q.z, self.q.w])
+        self.robot_pose = np.array([self.x, self.y, self.yaw])
         self.robot_vel = np.array([msg.twist.twist.linear.x, msg.twist.twist.angular.z])
 
     def scan_callback(self, msg):
@@ -134,12 +138,30 @@ class Controller(Node):
         cmd.linear.x = float(v)
         cmd.angular.z = float(w)
         self.cmd_pub.publish(cmd)
+        self.get_logger().info(f'min_range is: {np.min(self.filtered_ranges)}')
 
     def send_feedback(self, text):
         msg = String()
         msg.data = text
         self.feedback_pub.publish(msg)
         self.get_logger().info(text)
+
+    def landmark_callback(self,msg:LandmarkArray):
+       
+       #reading of the range and bearing from the landmark message(check if this is correct)
+        self.range = msg.range
+        self.bearing = msg.bearing
+
+        self.x_goal=self.robot_pose[0]+self.range*np.cos(self.bearing+self.robot_pose[2])#not sure if the bearing is with respcte to the robot rf or wrt to the global one , if global remove the second term
+        self.y_goal=self.robot_pose[1]+self.range*np.sin(self.bearing+self.robot_pose[2])#same thing here 
+
+        self.goal_pose = np.array([self.x_goal,self.y_goal])
+
+        self.goal_active = True
+        self.steps = 0
+        
+
+        
 
     def timer_callback(self):
         if not self.goal_active or self.goal_pose is None or self.robot_pose is None or self.scan_data is None:
@@ -148,9 +170,12 @@ class Controller(Node):
         self.steps += 1
 
         # 1. Check Goal reached
-        dist_to_goal = np.linalg.norm(self.robot_pose[0:2] - self.goal_pose)
+        #dist_to_goal = np.linalg.norm(self.robot_pose[0:2] - self.goal_pose)
+
+        dist_to_goal=self.range #change here as the range is itself the distance from the goal
         if dist_to_goal < self.controller.goal_dist_tol:
             self.send_vel(0.0, 0.0)
+            self.get_logger().info(f'step 1')
             self.goal_active = False
             self.send_feedback('Goal Reached')
             return
@@ -158,14 +183,16 @@ class Controller(Node):
         # 2. Check Timeout
         if self.steps > self.max_num_steps:
             self.send_vel(0.0, 0.0)
+            self.get_logger().info(f'step 2')
             self.goal_active = False
             self.send_feedback('Timeout')
             return
 
         # 3. Filter LiDAR & Safety Collision Check
-        obstacles_xy, filtered_ranges = self.filter_scan(self.scan_data)
-        if np.min(filtered_ranges) < self.controller.robot.radius + self.controller.collision_tol:
+        obstacles_xy, self.filtered_ranges = self.filter_scan(self.scan_data)
+        if np.min(self.filtered_ranges) < self.controller.robot.radius + self.controller.collision_tol:
             self.send_vel(0.0, 0.0)
+            self.get_logger().info(f'step 3')
             self.goal_active = False
             self.send_feedback('Collision')
             return
@@ -187,5 +214,5 @@ def main(args=None):
     rclpy.shutdown()
 
 
-if __name__ == '__main__':
+if name == 'main':
     main()
