@@ -29,6 +29,9 @@ class Controller(Node):
         self.scan_data = None
         self.steps = 0
         self.goal_active = False
+        self.landmark = False
+        self.range = None
+        self.bearing = None
         self.init_pose = np.array([0.0,0.0,0.0])
 
         self.declare_parameter('weight_angle', 0.5)  
@@ -165,7 +168,8 @@ class Controller(Node):
         self.get_logger().info(text)
 
     def landmark_callback(self,msg:LandmarkArray):
-       
+        if self.robot_pose is None or len(msg.landmarks) == 0:
+            return
        #reading of the range and bearing from the landmark message(check if this is correct)
         self.range = msg.range
         self.bearing = msg.bearing
@@ -272,5 +276,5 @@ def main(args=None):
     rclpy.shutdown()
 
 
-if name == 'main':
+if __name__ == '__main__':
     main()
